@@ -1,0 +1,14 @@
+# One-click deploy on Render (alternative to Cloud Run).
+services:
+  - type: web
+    name: airsathi
+    runtime: node
+    plan: free
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: GEMINI_API_KEY
+        sync: false

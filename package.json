@@ -1,0 +1,27 @@
+{
+  "name": "airsathi",
+  "version": "1.0.0",
+  "description": "AirSathi – a GenAI-powered clean-air companion that turns live air-quality data and your household context into a practical, low-emission daily plan.",
+  "main": "server.js",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node --test",
+    "test:coverage": "node --test --experimental-test-coverage"
+  },
+  "dependencies": {
+    "compression": "^1.8.0",
+    "express": "^5.1.0",
+    "express-rate-limit": "^7.5.0",
+    "helmet": "^8.1.0"
+  },
+  "devDependencies": {
+    "supertest": "^7.1.0"
+  }
+}
