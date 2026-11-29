@@ -61,7 +61,8 @@ export function createApp({ airService, aiService, rateLimitPerMinute = 30 }) {
     index: 'index.html',
     maxAge: '1h',
     setHeaders: (res, filePath) => {
-      if (filePath.endsWith('.html')) res.set('Cache-Control', 'no-cache');
+      // App code is revalidated on every load (cheap 304s via ETag) so users never run a stale version.
+      if (/\.(html|js|css)$/.test(filePath)) res.set('Cache-Control', 'no-cache');
     },
   }));
 
