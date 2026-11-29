@@ -4,7 +4,7 @@
  */
 
 const STORAGE_KEY = 'airsathi.profile.v1';
-const REQUEST_TIMEOUT_MS = 25000;
+const REQUEST_TIMEOUT_MS = 40000;
 const POLLUTANTS = [
   ['pm2_5', 'PM2.5'], ['pm10', 'PM10'], ['nitrogen_dioxide', 'NO₂'],
   ['ozone', 'O₃'], ['sulphur_dioxide', 'SO₂'], ['carbon_monoxide', 'CO'],

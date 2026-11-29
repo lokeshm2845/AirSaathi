@@ -206,3 +206,23 @@ test('newer models get extra output room for thinking; 2.5 Flash disables it', a
   assert.ok(newer.maxOutputTokens > 1500 && !newer.thinkingConfig);
   assert.deepEqual(older.thinkingConfig, { thinkingBudget: 0 });
 });
+
+test('a slow Gemini never blocks the plan: hard time budget, then rules', async () => {
+  const hanging = async () => new Promise(() => {});
+  const ai = createGeminiService({ apiKey: 'k', fetchImpl: hanging, budgetMs: 50, logger: { warn() {} } });
+  const started = Date.now();
+  const result = await ai.summarize(snapshot());
+  assert.equal(result.source, 'rules');
+  assert.ok(Date.now() - started < 1000);
+});
+
+test('after a failure, AI calls pause briefly instead of retrying every request', async () => {
+  let clock = 0;
+  const fetchImpl = fakeFetch({ status: 403 }, geminiReply('back again'));
+  const ai = createGeminiService({ apiKey: 'k', fetchImpl, cooldownMs: 1000, now: () => clock, logger: { warn() {} } });
+  assert.equal((await ai.summarize(snapshot())).source, 'rules');
+  assert.equal((await ai.answer(snapshot(), 'Still there?')).source, 'rules');
+  assert.equal(fetchImpl.calls.length, 1, 'paused: no second upstream call');
+  clock = 1001;
+  assert.equal((await ai.answer(snapshot(), 'Now?')).text, 'back again');
+});

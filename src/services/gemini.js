@@ -93,8 +93,34 @@ export function createGeminiService({
   model = DEFAULT_MODEL,
   fetchImpl = fetch,
   timeoutMs = 15000,
+  budgetMs = 12000,
+  cooldownMs = 2 * 60 * 1000,
+  now = Date.now,
   logger = console,
 } = {}) {
+  let pausedUntil = 0;
+
+  /**
+   * Keep the page fast whatever Gemini does: give the whole AI step (including
+   * model fallbacks) a hard time budget, and after a failure pause AI calls
+   * briefly so every request doesn't wait on a service that is out of quota.
+   */
+  async function guarded(task) {
+    if (now() < pausedUntil) throw new UpstreamError('Gemini paused after a recent failure', { service: 'Gemini' });
+    let timer;
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new UpstreamError('Gemini took too long', { service: 'Gemini' })), budgetMs);
+    });
+    try {
+      return await Promise.race([task(), deadline]);
+    } catch (error) {
+      pausedUntil = now() + cooldownMs;
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   const enabled = Boolean(apiKey);
   const summaryCache = new TtlCache({ ttlMs: 30 * 60 * 1000, maxEntries: 300 });
   let activeModel = model;
@@ -186,7 +212,7 @@ export function createGeminiService({
     // Same air + same household = same briefing, so reuse it instead of paying for another call.
     const key = createHash('sha256').update(prompt).digest('hex');
     try {
-      return { text: await summaryCache.wrap(key, () => generate(prompt)), source: 'gemini' };
+      return { text: await summaryCache.wrap(key, () => guarded(() => generate(prompt))), source: 'gemini' };
     } catch (error) {
       return { text: fallbackSummary(snapshot), source: 'rules', warning: error.message };
     }
@@ -203,7 +229,7 @@ export function createGeminiService({
     }
     const prompt = `CONTEXT:\n${buildContext(snapshot)}\n\n<user_question>${question}</user_question>\n\nAnswer in ${language} in under 140 words, grounded in the context.`;
     try {
-      return { text: await generate(prompt, { maxOutputTokens: 500 }), source: 'gemini' };
+      return { text: await guarded(() => generate(prompt, { maxOutputTokens: 500 })), source: 'gemini' };
     } catch (error) {
       return {
         text: 'I could not reach the AI service just now. Please try again in a minute — your plan above is still valid.',
