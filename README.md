@@ -130,7 +130,7 @@ Smog → live India-specific AQI. Families and communities → household profile
 
 ## Run it locally
 
-Requirements: Node.js 20+.
+Requirements: Node.js 20.12+.
 
 ```bash
 git clone <this-repo-url>

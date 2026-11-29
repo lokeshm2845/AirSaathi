@@ -1,4 +1,8 @@
+import { existsSync } from 'node:fs';
 import { loadConfig } from './src/config.js';
+
+// Local development: read secrets from .env (git-ignored). Hosts like Render set real env vars instead.
+if (existsSync('.env')) process.loadEnvFile('.env');
 import { createApp } from './src/app.js';
 import { createAirQualityService } from './src/services/airQuality.js';
 import { createGeminiService } from './src/services/gemini.js';
