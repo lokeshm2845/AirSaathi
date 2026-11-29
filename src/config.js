@@ -19,7 +19,7 @@ export function loadConfig(env = process.env) {
     geminiModel: (env.GEMINI_MODEL || 'gemini-3.8-flash').trim(),
     cacheTtlMs: positiveInt(env.CACHE_TTL_MS, 10 * 60 * 1000),
     upstreamTimeoutMs: positiveInt(env.UPSTREAM_TIMEOUT_MS, 8000),
-    aiTimeoutMs: positiveInt(env.AI_TIMEOUT_MS, 10000),
+    aiTimeoutMs: positiveInt(env.AI_TIMEOUT_MS, 8000),
     rateLimitPerMinute: positiveInt(env.RATE_LIMIT_PER_MINUTE, 30),
   });
 }

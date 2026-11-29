@@ -156,8 +156,8 @@ test('discovers and switches to an available model when the configured one is re
   assert.match(fetchImpl.calls[0].url, /gemini-old:generateContent/);
   assert.match(fetchImpl.calls[1].url, /\/models\?pageSize=200$/);
   assert.equal(fetchImpl.calls[1].init.headers['x-goog-api-key'], 'k');
-  assert.match(fetchImpl.calls[2].url, /gemini-3-flash:generateContent/);
-  assert.equal(ai.model, 'gemini-3-flash');
+  assert.match(fetchImpl.calls[2].url, /gemini-3-flash-lite:generateContent/);
+  assert.equal(ai.model, 'gemini-3-flash-lite');
   assert.equal((await ai.answer(snapshot(), 'And tomorrow?')).text, 'still new model');
   assert.equal(fetchImpl.calls.length, 4, 'remembers the working model');
   assert.ok(warnings.every((w) => !w.includes('"k"')), 'never logs the key');
@@ -187,15 +187,15 @@ test('on quota errors (429) it moves on to a model that still has quota', async 
   const fetchImpl = fakeFetch(
     { status: 429 },                       // configured model: quota exhausted
     MODEL_LIST,                            // discovery
+    { status: 429 },                       // gemini-3-flash-lite: also exhausted
     { status: 429 },                       // gemini-3-flash: also exhausted
-    { status: 429 },                       // gemini-3-flash-preview: also exhausted
-    geminiReply('lite to the rescue'),     // gemini-2.5-flash works
+    geminiReply('lite to the rescue'),     // gemini-3-flash-preview works
   );
   const ai = createGeminiService({ apiKey: 'k', model: 'gemini-3.8-flash', fetchImpl, logger: { warn() {} } });
   const result = await ai.summarize(snapshot());
   assert.equal(result.source, 'gemini');
   assert.equal(result.text, 'lite to the rescue');
-  assert.equal(ai.model, 'gemini-2.5-flash');
+  assert.equal(ai.model, 'gemini-3-flash-preview');
 });
 
 test('newer models get extra output room for thinking; 2.5 Flash disables it', async () => {
@@ -232,7 +232,7 @@ test('when a model is overloaded (503) it tries another available model', async 
   const ai = createGeminiService({ apiKey: 'k', model: 'gemini-3.8-flash', fetchImpl, logger: { warn() {} } });
   const result = await ai.summarize(snapshot());
   assert.equal(result.source, 'gemini');
-  assert.equal(ai.model, 'gemini-3-flash');
+  assert.equal(ai.model, 'gemini-3-flash-lite');
 });
 
 test('without AI, chat answers from the household plan by topic', () => {
@@ -243,4 +243,11 @@ test('without AI, chat answers from the household plan by topic', () => {
   assert.match(kids, /Cleanest air: 13:00–15:00 today/);
   assert.match(fallbackAnswer(snap, 'Should I drive to office?'), /Swap car for/);
   assert.match(fallbackAnswer(snap, 'Tell me something useful'), /^From your plan for today:\n- /);
+});
+
+test('a timed-out model is treated as busy and the next model is tried', async () => {
+  const fetchImpl = fakeFetch(new DOMException('timeout', 'TimeoutError'), MODEL_LIST, geminiReply('lite answered'));
+  const ai = createGeminiService({ apiKey: 'k', model: 'gemini-3.8-flash', fetchImpl, logger: { warn() {} } });
+  assert.equal((await ai.summarize(snapshot())).text, 'lite answered');
+  assert.equal(ai.model, 'gemini-3-flash-lite');
 });

@@ -91,7 +91,10 @@ export const FALLBACK_MODEL = 'gemini-flash-latest';
 const SPECIALISED = /(image|tts|audio|live|embedding|thinking|exp)/;
 // Retired (404), bad settings (400), out of quota (429) or overloaded (500/503): another model may still work.
 const RECOVERABLE = [400, 404, 429, 500, 503];
-const MAX_CANDIDATES = 4;
+const MAX_CANDIDATES = 2;
+
+/** Timeouts and network errors carry no status; another model may still answer. */
+const isRecoverable = (error) => error.upstreamStatus === undefined || RECOVERABLE.includes(error.upstreamStatus);
 
 const versionOf = (name) => Number.parseFloat(name.match(/^gemini-(\d+(?:\.\d+)?)/)[1]);
 
@@ -125,7 +128,7 @@ export function createGeminiService({
   model = DEFAULT_MODEL,
   fetchImpl = fetch,
   timeoutMs = 15000,
-  budgetMs = 12000,
+  budgetMs = 20000,
   cooldownMs = 60 * 1000,
   now = Date.now,
   logger = console,
@@ -210,7 +213,7 @@ export function createGeminiService({
     } catch (error) {
       const status = error.upstreamStatus;
       warn({ model: activeModel, status: status ?? null, message: error.message });
-      if (!RECOVERABLE.includes(status)) throw error;
+      if (!isRecoverable(error)) throw error;
 
       let candidates = [];
       try {
@@ -218,7 +221,10 @@ export function createGeminiService({
       } catch (listError) {
         warn({ message: `model discovery failed: ${listError.message}` });
       }
-      const ordered = [...new Set([...candidates.slice(0, MAX_CANDIDATES), FALLBACK_MODEL])]
+      // Flash-Lite first: it is faster and usually less loaded when Flash is busy or out of quota.
+      const lite = candidates.filter((name) => name.includes('lite')).slice(0, MAX_CANDIDATES);
+      const full = candidates.filter((name) => !name.includes('lite')).slice(0, MAX_CANDIDATES);
+      const ordered = [...new Set([...lite, ...full, FALLBACK_MODEL])]
         .filter((candidate) => candidate !== activeModel);
 
       for (const candidate of ordered) {
@@ -229,7 +235,7 @@ export function createGeminiService({
           return text;
         } catch (retryError) {
           warn({ model: candidate, status: retryError.upstreamStatus ?? null, message: retryError.message });
-          if (!RECOVERABLE.includes(retryError.upstreamStatus)) break;
+          if (!isRecoverable(retryError)) break;
         }
       }
       throw error;

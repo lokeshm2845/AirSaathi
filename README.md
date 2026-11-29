@@ -96,7 +96,7 @@ I split it this way on purpose. Health advice has to be consistent and testable,
 - Hard timeouts on every outbound request.
 
 ### Testing
-76 automated tests using Node's built-in test runner + Supertest, **~98% line coverage**:
+77 automated tests using Node's built-in test runner + Supertest, **~98% line coverage**:
 
 ```bash
 npm test               # run all tests
@@ -185,7 +185,7 @@ airsathi/
 │   ├── middleware/errorHandler.js
 │   └── utils/                # TTL cache, fetch with timeout
 ├── public/                   # index.html, styles.css, app.js
-└── tests/                    # 76 tests, offline
+└── tests/                    # 77 tests, offline
 ```
 
 ## API
