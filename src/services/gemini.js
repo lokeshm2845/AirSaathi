@@ -58,7 +58,8 @@ export const DEFAULT_MODEL = 'gemini-3.8-flash';
 export const FALLBACK_MODEL = 'gemini-flash-latest';
 
 const SPECIALISED = /(image|tts|audio|live|embedding|thinking|exp)/;
-const RECOVERABLE = [400, 404, 429];
+// Retired (404), bad settings (400), out of quota (429) or overloaded (500/503): another model may still work.
+const RECOVERABLE = [400, 404, 429, 500, 503];
 const MAX_CANDIDATES = 4;
 
 const versionOf = (name) => Number.parseFloat(name.match(/^gemini-(\d+(?:\.\d+)?)/)[1]);
@@ -94,7 +95,7 @@ export function createGeminiService({
   fetchImpl = fetch,
   timeoutMs = 15000,
   budgetMs = 12000,
-  cooldownMs = 2 * 60 * 1000,
+  cooldownMs = 60 * 1000,
   now = Date.now,
   logger = console,
 } = {}) {

@@ -226,3 +226,11 @@ test('after a failure, AI calls pause briefly instead of retrying every request'
   clock = 1001;
   assert.equal((await ai.answer(snapshot(), 'Now?')).text, 'back again');
 });
+
+test('when a model is overloaded (503) it tries another available model', async () => {
+  const fetchImpl = fakeFetch({ status: 503 }, MODEL_LIST, geminiReply('served by backup'));
+  const ai = createGeminiService({ apiKey: 'k', model: 'gemini-3.8-flash', fetchImpl, logger: { warn() {} } });
+  const result = await ai.summarize(snapshot());
+  assert.equal(result.source, 'gemini');
+  assert.equal(ai.model, 'gemini-3-flash');
+});
