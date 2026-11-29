@@ -46,6 +46,37 @@ export function fallbackSummary({ naqi, plan }) {
   ].join('\n');
 }
 
+/** Which plan items answer which kind of question (used when AI is unavailable). */
+const QUESTION_TOPICS = [
+  { pattern: /kid|child|park|play|school/i, ids: ['children', 'cleanest-window', 'mask'] },
+  { pattern: /purifier|filter|hepa|bedroom|room/i, ids: ['purifier', 'diy-filter', 'ventilation'] },
+  { pattern: /mask|n95|ffp2/i, ids: ['mask'] },
+  { pattern: /walk|run|jog|exercise|workout|gym|yoga|outside|outdoor/i, ids: ['exercise-indoors', 'exercise-light', 'exercise-ok', 'cleanest-window'] },
+  { pattern: /commute|car|bike|scooter|metro|bus|travel|office|drive/i, ids: ['commute-swap', 'commute-exposure', 'car-recirculate'] },
+  { pattern: /cook|kitchen|stove|lpg|chimney/i, ids: ['cooking-fuel', 'cooking-gas', 'cooking-induction'] },
+  { pattern: /heat|angithi|heater|coal|cold/i, ids: ['heating-coal', 'heating-gas'] },
+  { pattern: /window|ventilat|air out|fresh air/i, ids: ['ventilation', 'cleanest-window'] },
+  { pattern: /asthma|inhaler|heart|breath|cough|elder|grand|pregnan/i, ids: ['medical', 'elderly', 'pregnant', 'mask'] },
+];
+
+/**
+ * Rule-based answer built from the household's own plan, so the chat stays
+ * useful even when the AI service is down or out of quota.
+ */
+export function fallbackAnswer({ plan }, question) {
+  const items = plan.sections.flatMap((section) => section.items);
+  const byId = new Map(items.map((entry) => [entry.id, entry]));
+  const wanted = QUESTION_TOPICS.filter((topic) => topic.pattern.test(question)).flatMap((topic) => topic.ids);
+  let matches = [...new Set(wanted)].map((id) => byId.get(id)).filter(Boolean);
+  if (matches.length === 0) matches = items.filter((entry) => entry.priority === 'high');
+  if (matches.length === 0) matches = items;
+
+  return [
+    'From your plan for today:',
+    ...matches.slice(0, 3).map((entry) => `- ${entry.title}: ${entry.detail}${entry.impact ? ` (${entry.impact})` : ''}`),
+  ].join('\n');
+}
+
 function extractText(data) {
   const blocked = data?.promptFeedback?.blockReason;
   if (blocked) throw new UpstreamError(`Gemini blocked the request (${blocked})`, { service: 'Gemini' });
@@ -222,21 +253,12 @@ export function createGeminiService({
   /** Grounded follow-up Q&A. */
   async function answer(snapshot, question) {
     const language = LANGUAGES[snapshot.profile.language] ?? 'English';
-    if (!enabled) {
-      return {
-        text: 'AI answers are switched off on this server. Your personalised plan above is still fully up to date.',
-        source: 'rules',
-      };
-    }
+    if (!enabled) return { text: fallbackAnswer(snapshot, question), source: 'rules' };
     const prompt = `CONTEXT:\n${buildContext(snapshot)}\n\n<user_question>${question}</user_question>\n\nAnswer in ${language} in under 140 words, grounded in the context.`;
     try {
       return { text: await guarded(() => generate(prompt, { maxOutputTokens: 500 })), source: 'gemini' };
     } catch (error) {
-      return {
-        text: 'I could not reach the AI service just now. Please try again in a minute — your plan above is still valid.',
-        source: 'rules',
-        warning: error.message,
-      };
+      return { text: fallbackAnswer(snapshot, question), source: 'rules', warning: error.message };
     }
   }
 

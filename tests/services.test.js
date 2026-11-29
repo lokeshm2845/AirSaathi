@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createGeminiService, buildContext, fallbackSummary, pickFlashModel, rankFlashModels } from '../src/services/gemini.js';
+import { createGeminiService, buildContext, fallbackSummary, fallbackAnswer, pickFlashModel, rankFlashModels } from '../src/services/gemini.js';
 import { createAirQualityService, coarse, toHourlyRows } from '../src/services/airQuality.js';
 import { computeNaqi } from '../src/engine/naqi.js';
 import { findCleanestWindow } from '../src/engine/forecast.js';
@@ -233,4 +233,14 @@ test('when a model is overloaded (503) it tries another available model', async 
   const result = await ai.summarize(snapshot());
   assert.equal(result.source, 'gemini');
   assert.equal(ai.model, 'gemini-3-flash');
+});
+
+test('without AI, chat answers from the household plan by topic', () => {
+  const snap = snapshot({ household: ['children'], commuteMode: 'car', commuteKm: 12 });
+  const kids = fallbackAnswer(snap, 'Is it safe to take my kids to the park this evening?');
+  assert.match(kids, /^From your plan for today:/);
+  assert.match(kids, /Keep kids’ playtime indoors/);
+  assert.match(kids, /Cleanest air: 13:00–15:00 today/);
+  assert.match(fallbackAnswer(snap, 'Should I drive to office?'), /Swap car for/);
+  assert.match(fallbackAnswer(snap, 'Tell me something useful'), /^From your plan for today:\n- /);
 });
