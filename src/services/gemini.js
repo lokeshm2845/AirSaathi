@@ -54,22 +54,34 @@ function extractText(data) {
   return text;
 }
 
+export const DEFAULT_MODEL = 'gemini-3.8-flash';
 export const FALLBACK_MODEL = 'gemini-flash-latest';
 
-const SPECIALISED = /(lite|image|tts|audio|live|embedding|thinking|exp)/;
+const SPECIALISED = /(image|tts|audio|live|embedding|thinking|exp)/;
+const RECOVERABLE = [400, 404, 429];
+const MAX_CANDIDATES = 4;
+
+const versionOf = (name) => Number.parseFloat(name.match(/^gemini-(\d+(?:\.\d+)?)/)[1]);
 
 /**
- * Pick the newest general-purpose Flash model from a ListModels response.
- * Stable releases win over previews of the same version.
+ * Rank the general-purpose Flash models a key can use: full Flash models
+ * first (newest, stable before preview), then Flash-Lite as a lower-cost
+ * fallback that often has its own free-tier quota.
  * @param {{ name?: string, supportedGenerationMethods?: string[] }[]} models
+ * @returns {string[]}
  */
-export function pickFlashModel(models = []) {
+export function rankFlashModels(models = []) {
   const usable = (Array.isArray(models) ? models : [])
     .filter((m) => m?.supportedGenerationMethods?.includes('generateContent'))
     .map((m) => String(m.name ?? '').replace(/^models\//, ''))
     .filter((name) => /^gemini-\d+(\.\d+)?-flash/.test(name) && !SPECIALISED.test(name));
-  const score = (name) => Number.parseFloat(name.match(/^gemini-(\d+(?:\.\d+)?)/)[1]) * 10 - (name.includes('preview') ? 1 : 0);
-  return usable.sort((a, b) => score(b) - score(a) || a.length - b.length)[0] ?? null;
+  const score = (name) => (name.includes('lite') ? 0 : 1000) + versionOf(name) * 10 - (name.includes('preview') ? 1 : 0);
+  return [...new Set(usable)].sort((a, b) => score(b) - score(a) || a.length - b.length);
+}
+
+/** Newest general-purpose (non-Lite) Flash model, or null. */
+export function pickFlashModel(models = []) {
+  return rankFlashModels(models).find((name) => !name.includes('lite')) ?? null;
 }
 
 /**
@@ -78,7 +90,7 @@ export function pickFlashModel(models = []) {
  */
 export function createGeminiService({
   apiKey,
-  model = 'gemini-2.5-flash',
+  model = DEFAULT_MODEL,
   fetchImpl = fetch,
   timeoutMs = 15000,
   logger = console,
@@ -89,8 +101,13 @@ export function createGeminiService({
 
   async function callModel(modelName, userPrompt, maxOutputTokens) {
     const generationConfig = { temperature: 0.4, maxOutputTokens };
-    // Gemini 2.5 Flash answers faster without the "thinking" phase; this task is explanation, not reasoning.
-    if (modelName.startsWith('gemini-2.5-flash')) generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    if (modelName.startsWith('gemini-2.5-flash')) {
+      // 2.5 Flash answers faster without the "thinking" phase; this task is explanation, not reasoning.
+      generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    } else {
+      // Newer models may think before answering; leave room so the visible answer is never cut off.
+      generationConfig.maxOutputTokens = maxOutputTokens + 1500;
+    }
 
     const data = await fetchJson(`${API_BASE}/${encodeURIComponent(modelName)}:generateContent`, {
       service: 'Gemini',
@@ -111,22 +128,23 @@ export function createGeminiService({
 
   const warn = (details) => logger.warn(JSON.stringify({ level: 'warn', service: 'Gemini', ...details }));
 
-  /** Ask the API which models this key can use and pick the newest Flash. */
-  async function discoverModel() {
+  /** Ask the API which models this key can use, best first. */
+  async function discoverModels() {
     const data = await fetchJson(`${API_BASE}?pageSize=200`, {
       service: 'Gemini model list',
       timeoutMs,
       fetchImpl,
       init: { headers: { 'x-goog-api-key': apiKey } },
     });
-    return pickFlashModel(data.models);
+    return rankFlashModels(data.models);
   }
 
   /**
-   * Call the active model. Models get retired over time, so on 404/400 we
-   * discover the newest available Flash model (then the "latest" alias),
-   * switch to the first one that works and keep using it.
-   * Failures are logged with the status code only, never the key or prompt.
+   * Call the active model. Models get retired (404) and free-tier quotas run
+   * out per model (429), so on a recoverable error we try the best available
+   * Flash models, then Flash-Lite, then the "latest" alias, and keep using
+   * the first one that works. Logs carry status and provider reason only,
+   * never the key or the prompt.
    */
   async function generate(userPrompt, { maxOutputTokens = 600 } = {}) {
     try {
@@ -134,19 +152,18 @@ export function createGeminiService({
     } catch (error) {
       const status = error.upstreamStatus;
       warn({ model: activeModel, status: status ?? null, message: error.message });
-      if (![400, 404].includes(status)) throw error;
+      if (!RECOVERABLE.includes(status)) throw error;
 
-      const candidates = [];
+      let candidates = [];
       try {
-        const discovered = await discoverModel();
-        if (discovered) candidates.push(discovered);
+        candidates = await discoverModels();
       } catch (listError) {
         warn({ message: `model discovery failed: ${listError.message}` });
       }
-      candidates.push(FALLBACK_MODEL);
+      const ordered = [...new Set([...candidates.slice(0, MAX_CANDIDATES), FALLBACK_MODEL])]
+        .filter((candidate) => candidate !== activeModel);
 
-      for (const candidate of new Set(candidates)) {
-        if (candidate === activeModel) continue;
+      for (const candidate of ordered) {
         try {
           const text = await callModel(candidate, userPrompt, maxOutputTokens);
           activeModel = candidate;
@@ -154,6 +171,7 @@ export function createGeminiService({
           return text;
         } catch (retryError) {
           warn({ model: candidate, status: retryError.upstreamStatus ?? null, message: retryError.message });
+          if (!RECOVERABLE.includes(retryError.upstreamStatus)) break;
         }
       }
       throw error;

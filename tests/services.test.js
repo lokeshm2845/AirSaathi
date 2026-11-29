@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createGeminiService, buildContext, fallbackSummary, pickFlashModel } from '../src/services/gemini.js';
+import { createGeminiService, buildContext, fallbackSummary, pickFlashModel, rankFlashModels } from '../src/services/gemini.js';
 import { createAirQualityService, coarse, toHourlyRows } from '../src/services/airQuality.js';
 import { computeNaqi } from '../src/engine/naqi.js';
 import { findCleanestWindow } from '../src/engine/forecast.js';
@@ -175,4 +175,34 @@ test('does not retry another model on auth or quota errors', async () => {
   const ai = createGeminiService({ apiKey: 'k', fetchImpl, logger: { warn() {} } });
   assert.equal((await ai.summarize(snapshot())).source, 'rules');
   assert.equal(fetchImpl.calls.length, 1);
+});
+
+test('rankFlashModels puts full Flash first and Flash-Lite as backup', () => {
+  assert.deepEqual(rankFlashModels(MODEL_LIST.body.models), [
+    'gemini-3-flash', 'gemini-3-flash-preview', 'gemini-2.5-flash', 'gemini-3-flash-lite',
+  ]);
+});
+
+test('on quota errors (429) it moves on to a model that still has quota', async () => {
+  const fetchImpl = fakeFetch(
+    { status: 429 },                       // configured model: quota exhausted
+    MODEL_LIST,                            // discovery
+    { status: 429 },                       // gemini-3-flash: also exhausted
+    { status: 429 },                       // gemini-3-flash-preview: also exhausted
+    geminiReply('lite to the rescue'),     // gemini-2.5-flash works
+  );
+  const ai = createGeminiService({ apiKey: 'k', model: 'gemini-3.8-flash', fetchImpl, logger: { warn() {} } });
+  const result = await ai.summarize(snapshot());
+  assert.equal(result.source, 'gemini');
+  assert.equal(result.text, 'lite to the rescue');
+  assert.equal(ai.model, 'gemini-2.5-flash');
+});
+
+test('newer models get extra output room for thinking; 2.5 Flash disables it', async () => {
+  const fetchImpl = fakeFetch(geminiReply('a'), geminiReply('b'));
+  await createGeminiService({ apiKey: 'k', model: 'gemini-3.8-flash', fetchImpl }).summarize(snapshot());
+  await createGeminiService({ apiKey: 'k', model: 'gemini-2.5-flash', fetchImpl }).summarize(snapshot());
+  const [newer, older] = fetchImpl.calls.map((c) => JSON.parse(c.init.body).generationConfig);
+  assert.ok(newer.maxOutputTokens > 1500 && !newer.thinkingConfig);
+  assert.deepEqual(older.thinkingConfig, { thinkingBudget: 0 });
 });

@@ -91,12 +91,12 @@ I split it this way on purpose. Health advice has to be consistent and testable,
 ### Efficiency
 - **Caching**: air data is cached per ~1 km cell for 10 minutes, place searches for 24 hours, and identical Gemini briefings for 30 minutes. Concurrent identical requests are de-duplicated.
 - **One upstream call** fetches current readings *and* the forecast.
-- Gemini Flash with thinking disabled and capped output tokens keeps answers fast and cheap.
+- Gemini Flash with capped output tokens keeps answers fast and cheap; if a model is retired or out of quota, the client discovers the best available Flash or Flash-Lite model and switches automatically.
 - Vanilla JS + CSS, about 35 KB of front-end code in total, with gzip compression, HTTP caching for static assets, and no web fonts.
 - Hard timeouts on every outbound request.
 
 ### Testing
-69 automated tests using Node's built-in test runner + Supertest, **~98% line coverage**:
+72 automated tests using Node's built-in test runner + Supertest, **~98% line coverage**:
 
 ```bash
 npm test               # run all tests
@@ -148,7 +148,7 @@ No key? The app still runs in **rules-only mode** with full plans; only the AI b
 | Variable | Default | Purpose |
 |---|---|---|
 | `GEMINI_API_KEY` | — | Enables Gemini briefings and chat |
-| `GEMINI_MODEL` | `gemini-2.5-flash` | Any Gemini model that supports `generateContent` |
+| `GEMINI_MODEL` | `gemini-3.8-flash` | Preferred model. If it is retired or out of quota, the app picks the best available Flash / Flash-Lite model automatically |
 | `PORT` | `8080` | HTTP port |
 | `CACHE_TTL_MS` | `600000` | Air-data cache lifetime |
 | `RATE_LIMIT_PER_MINUTE` | `30` | Per-IP API limit |
@@ -185,7 +185,7 @@ airsathi/
 │   ├── middleware/errorHandler.js
 │   └── utils/                # TTL cache, fetch with timeout
 ├── public/                   # index.html, styles.css, app.js
-└── tests/                    # 69 tests, offline
+└── tests/                    # 72 tests, offline
 ```
 
 ## API
@@ -209,7 +209,7 @@ airsathi/
 
 ## Built with
 
-- **Google Gemini API** (`gemini-2.5-flash`) for personalised briefings, multilingual explanations and grounded Q&A
+- **Google Gemini API** (`gemini-3.8-flash`, with automatic Flash / Flash-Lite fallback) for personalised briefings, multilingual explanations and grounded Q&A
 - **Open-Meteo** Air Quality & Geocoding APIs (free, no key)
 - Node.js, Express 5, Helmet, express-rate-limit, compression
 - Node test runner + Supertest

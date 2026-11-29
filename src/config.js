@@ -16,10 +16,10 @@ export function loadConfig(env = process.env) {
     port: positiveInt(env.PORT, 8080),
     nodeEnv: env.NODE_ENV || 'development',
     geminiApiKey: (env.GEMINI_API_KEY || '').trim(),
-    geminiModel: (env.GEMINI_MODEL || 'gemini-2.5-flash').trim(),
+    geminiModel: (env.GEMINI_MODEL || 'gemini-3.8-flash').trim(),
     cacheTtlMs: positiveInt(env.CACHE_TTL_MS, 10 * 60 * 1000),
     upstreamTimeoutMs: positiveInt(env.UPSTREAM_TIMEOUT_MS, 8000),
-    aiTimeoutMs: positiveInt(env.AI_TIMEOUT_MS, 15000),
+    aiTimeoutMs: positiveInt(env.AI_TIMEOUT_MS, 25000),
     rateLimitPerMinute: positiveInt(env.RATE_LIMIT_PER_MINUTE, 30),
   });
 }
