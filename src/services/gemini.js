@@ -58,16 +58,25 @@ function extractText(data) {
  * Thin client for the Gemini REST API.
  * The API key travels in a header (never the URL) and never reaches the browser.
  */
-export function createGeminiService({ apiKey, model = 'gemini-2.5-flash', fetchImpl = fetch, timeoutMs = 15000 } = {}) {
+export const FALLBACK_MODEL = 'gemini-flash-latest';
+
+export function createGeminiService({
+  apiKey,
+  model = 'gemini-2.5-flash',
+  fetchImpl = fetch,
+  timeoutMs = 15000,
+  logger = console,
+} = {}) {
   const enabled = Boolean(apiKey);
   const summaryCache = new TtlCache({ ttlMs: 30 * 60 * 1000, maxEntries: 300 });
+  let activeModel = model;
 
-  async function generate(userPrompt, { maxOutputTokens = 600 } = {}) {
+  async function callModel(modelName, userPrompt, maxOutputTokens) {
     const generationConfig = { temperature: 0.4, maxOutputTokens };
-    // Flash models answer faster without the "thinking" phase; this task is explanation, not reasoning.
-    if (model.includes('flash')) generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    // Gemini 2.5 Flash answers faster without the "thinking" phase; this task is explanation, not reasoning.
+    if (modelName.startsWith('gemini-2.5-flash')) generationConfig.thinkingConfig = { thinkingBudget: 0 };
 
-    const data = await fetchJson(`${API_BASE}/${encodeURIComponent(model)}:generateContent`, {
+    const data = await fetchJson(`${API_BASE}/${encodeURIComponent(modelName)}:generateContent`, {
       service: 'Gemini',
       timeoutMs,
       fetchImpl,
@@ -82,6 +91,25 @@ export function createGeminiService({ apiKey, model = 'gemini-2.5-flash', fetchI
       },
     });
     return extractText(data);
+  }
+
+  /**
+   * Call the configured model. If it has been retired or rejects our settings
+   * (404/400), switch once to the stable "latest Flash" alias and keep using it.
+   * Failures are logged with the status code only — never the key or prompt.
+   */
+  async function generate(userPrompt, { maxOutputTokens = 600 } = {}) {
+    try {
+      return await callModel(activeModel, userPrompt, maxOutputTokens);
+    } catch (error) {
+      const status = error.upstreamStatus;
+      logger.warn(JSON.stringify({ level: 'warn', service: 'Gemini', model: activeModel, status: status ?? null, message: error.message }));
+      if (activeModel === FALLBACK_MODEL || ![400, 404].includes(status)) throw error;
+      const text = await callModel(FALLBACK_MODEL, userPrompt, maxOutputTokens);
+      activeModel = FALLBACK_MODEL;
+      logger.warn(JSON.stringify({ level: 'warn', service: 'Gemini', message: `switched to ${FALLBACK_MODEL}` }));
+      return text;
+    }
   }
 
   /** Personalised explanation of today's plan. */
@@ -119,5 +147,10 @@ export function createGeminiService({ apiKey, model = 'gemini-2.5-flash', fetchI
     }
   }
 
-  return { enabled, model, summarize, answer };
+  return {
+    enabled,
+    get model() { return activeModel; },
+    summarize,
+    answer,
+  };
 }

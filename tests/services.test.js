@@ -62,12 +62,12 @@ test('user questions are fenced off from instructions', async () => {
 });
 
 test('falls back to rule-based text when Gemini fails or is blocked', async () => {
-  const failing = createGeminiService({ apiKey: 'k', fetchImpl: fakeFetch({ status: 500 }) });
+  const failing = createGeminiService({ apiKey: 'k', fetchImpl: fakeFetch({ status: 500 }), logger: { warn() {} } });
   const result = await failing.summarize(snapshot());
   assert.equal(result.source, 'rules');
   assert.match(result.text, /NAQI/);
 
-  const blocked = createGeminiService({ apiKey: 'k', fetchImpl: fakeFetch({ body: { promptFeedback: { blockReason: 'SAFETY' } } }) });
+  const blocked = createGeminiService({ apiKey: 'k', fetchImpl: fakeFetch({ body: { promptFeedback: { blockReason: 'SAFETY' } } }), logger: { warn() {} } });
   assert.equal((await blocked.answer(snapshot(), 'Is it safe?')).source, 'rules');
 });
 
@@ -124,4 +124,25 @@ test('place search maps Open-Meteo results', async () => {
 test('helpers handle odd input', () => {
   assert.equal(coarse(12.3456), 12.35);
   assert.deepEqual(toHourlyRows(undefined), []);
+});
+
+test('switches to the latest Flash alias when the configured model is retired', async () => {
+  const warnings = [];
+  const fetchImpl = fakeFetch({ status: 404 }, geminiReply('from fallback'), geminiReply('still fallback'));
+  const ai = createGeminiService({ apiKey: 'k', model: 'gemini-old', fetchImpl, logger: { warn: (m) => warnings.push(m) } });
+
+  assert.equal((await ai.summarize(snapshot())).text, 'from fallback');
+  assert.match(fetchImpl.calls[0].url, /gemini-old:generateContent/);
+  assert.match(fetchImpl.calls[1].url, /gemini-flash-latest:generateContent/);
+  assert.equal(ai.model, 'gemini-flash-latest');
+  assert.equal((await ai.answer(snapshot(), 'And tomorrow?')).text, 'still fallback');
+  assert.equal(fetchImpl.calls.length, 3, 'remembers the working model');
+  assert.ok(warnings.every((w) => !w.includes('"k"')), 'never logs the key');
+});
+
+test('does not retry another model on auth or quota errors', async () => {
+  const fetchImpl = fakeFetch({ status: 403 });
+  const ai = createGeminiService({ apiKey: 'k', fetchImpl, logger: { warn() {} } });
+  assert.equal((await ai.summarize(snapshot())).source, 'rules');
+  assert.equal(fetchImpl.calls.length, 1);
 });
