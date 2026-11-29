@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createGeminiService, buildContext, fallbackSummary } from '../src/services/gemini.js';
+import { createGeminiService, buildContext, fallbackSummary, pickFlashModel } from '../src/services/gemini.js';
 import { createAirQualityService, coarse, toHourlyRows } from '../src/services/airQuality.js';
 import { computeNaqi } from '../src/engine/naqi.js';
 import { findCleanestWindow } from '../src/engine/forecast.js';
@@ -126,18 +126,48 @@ test('helpers handle odd input', () => {
   assert.deepEqual(toHourlyRows(undefined), []);
 });
 
-test('switches to the latest Flash alias when the configured model is retired', async () => {
+const MODEL_LIST = {
+  body: {
+    models: [
+      { name: 'models/gemini-2.5-flash', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-3-flash-preview', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-3-flash', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-3-flash-lite', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-3-pro', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-4-flash-image', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/text-embedding-005', supportedGenerationMethods: ['embedContent'] },
+    ],
+  },
+};
+
+test('pickFlashModel prefers the newest stable general-purpose Flash', () => {
+  assert.equal(pickFlashModel(MODEL_LIST.body.models), 'gemini-3-flash');
+  assert.equal(pickFlashModel([{ name: 'models/gemini-3-flash-preview', supportedGenerationMethods: ['generateContent'] }]), 'gemini-3-flash-preview');
+  assert.equal(pickFlashModel([]), null);
+  assert.equal(pickFlashModel(undefined), null);
+});
+
+test('discovers and switches to an available model when the configured one is retired', async () => {
   const warnings = [];
-  const fetchImpl = fakeFetch({ status: 404 }, geminiReply('from fallback'), geminiReply('still fallback'));
+  const fetchImpl = fakeFetch({ status: 404 }, MODEL_LIST, geminiReply('from new model'), geminiReply('still new model'));
   const ai = createGeminiService({ apiKey: 'k', model: 'gemini-old', fetchImpl, logger: { warn: (m) => warnings.push(m) } });
 
-  assert.equal((await ai.summarize(snapshot())).text, 'from fallback');
+  assert.equal((await ai.summarize(snapshot())).text, 'from new model');
   assert.match(fetchImpl.calls[0].url, /gemini-old:generateContent/);
-  assert.match(fetchImpl.calls[1].url, /gemini-flash-latest:generateContent/);
-  assert.equal(ai.model, 'gemini-flash-latest');
-  assert.equal((await ai.answer(snapshot(), 'And tomorrow?')).text, 'still fallback');
-  assert.equal(fetchImpl.calls.length, 3, 'remembers the working model');
+  assert.match(fetchImpl.calls[1].url, /\/models\?pageSize=200$/);
+  assert.equal(fetchImpl.calls[1].init.headers['x-goog-api-key'], 'k');
+  assert.match(fetchImpl.calls[2].url, /gemini-3-flash:generateContent/);
+  assert.equal(ai.model, 'gemini-3-flash');
+  assert.equal((await ai.answer(snapshot(), 'And tomorrow?')).text, 'still new model');
+  assert.equal(fetchImpl.calls.length, 4, 'remembers the working model');
   assert.ok(warnings.every((w) => !w.includes('"k"')), 'never logs the key');
+});
+
+test('falls back to the latest alias when model discovery fails', async () => {
+  const fetchImpl = fakeFetch({ status: 404 }, { status: 500 }, geminiReply('alias works'));
+  const ai = createGeminiService({ apiKey: 'k', model: 'gemini-old', fetchImpl, logger: { warn() {} } });
+  assert.equal((await ai.summarize(snapshot())).text, 'alias works');
+  assert.match(fetchImpl.calls[2].url, /gemini-flash-latest:generateContent/);
 });
 
 test('does not retry another model on auth or quota errors', async () => {

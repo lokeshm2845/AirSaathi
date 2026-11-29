@@ -54,12 +54,28 @@ function extractText(data) {
   return text;
 }
 
+export const FALLBACK_MODEL = 'gemini-flash-latest';
+
+const SPECIALISED = /(lite|image|tts|audio|live|embedding|thinking|exp)/;
+
+/**
+ * Pick the newest general-purpose Flash model from a ListModels response.
+ * Stable releases win over previews of the same version.
+ * @param {{ name?: string, supportedGenerationMethods?: string[] }[]} models
+ */
+export function pickFlashModel(models = []) {
+  const usable = (Array.isArray(models) ? models : [])
+    .filter((m) => m?.supportedGenerationMethods?.includes('generateContent'))
+    .map((m) => String(m.name ?? '').replace(/^models\//, ''))
+    .filter((name) => /^gemini-\d+(\.\d+)?-flash/.test(name) && !SPECIALISED.test(name));
+  const score = (name) => Number.parseFloat(name.match(/^gemini-(\d+(?:\.\d+)?)/)[1]) * 10 - (name.includes('preview') ? 1 : 0);
+  return usable.sort((a, b) => score(b) - score(a) || a.length - b.length)[0] ?? null;
+}
+
 /**
  * Thin client for the Gemini REST API.
  * The API key travels in a header (never the URL) and never reaches the browser.
  */
-export const FALLBACK_MODEL = 'gemini-flash-latest';
-
 export function createGeminiService({
   apiKey,
   model = 'gemini-2.5-flash',
@@ -93,22 +109,54 @@ export function createGeminiService({
     return extractText(data);
   }
 
+  const warn = (details) => logger.warn(JSON.stringify({ level: 'warn', service: 'Gemini', ...details }));
+
+  /** Ask the API which models this key can use and pick the newest Flash. */
+  async function discoverModel() {
+    const data = await fetchJson(`${API_BASE}?pageSize=200`, {
+      service: 'Gemini model list',
+      timeoutMs,
+      fetchImpl,
+      init: { headers: { 'x-goog-api-key': apiKey } },
+    });
+    return pickFlashModel(data.models);
+  }
+
   /**
-   * Call the configured model. If it has been retired or rejects our settings
-   * (404/400), switch once to the stable "latest Flash" alias and keep using it.
-   * Failures are logged with the status code only — never the key or prompt.
+   * Call the active model. Models get retired over time, so on 404/400 we
+   * discover the newest available Flash model (then the "latest" alias),
+   * switch to the first one that works and keep using it.
+   * Failures are logged with the status code only, never the key or prompt.
    */
   async function generate(userPrompt, { maxOutputTokens = 600 } = {}) {
     try {
       return await callModel(activeModel, userPrompt, maxOutputTokens);
     } catch (error) {
       const status = error.upstreamStatus;
-      logger.warn(JSON.stringify({ level: 'warn', service: 'Gemini', model: activeModel, status: status ?? null, message: error.message }));
-      if (activeModel === FALLBACK_MODEL || ![400, 404].includes(status)) throw error;
-      const text = await callModel(FALLBACK_MODEL, userPrompt, maxOutputTokens);
-      activeModel = FALLBACK_MODEL;
-      logger.warn(JSON.stringify({ level: 'warn', service: 'Gemini', message: `switched to ${FALLBACK_MODEL}` }));
-      return text;
+      warn({ model: activeModel, status: status ?? null, message: error.message });
+      if (![400, 404].includes(status)) throw error;
+
+      const candidates = [];
+      try {
+        const discovered = await discoverModel();
+        if (discovered) candidates.push(discovered);
+      } catch (listError) {
+        warn({ message: `model discovery failed: ${listError.message}` });
+      }
+      candidates.push(FALLBACK_MODEL);
+
+      for (const candidate of new Set(candidates)) {
+        if (candidate === activeModel) continue;
+        try {
+          const text = await callModel(candidate, userPrompt, maxOutputTokens);
+          activeModel = candidate;
+          warn({ message: `switched to ${candidate}` });
+          return text;
+        } catch (retryError) {
+          warn({ model: candidate, status: retryError.upstreamStatus ?? null, message: retryError.message });
+        }
+      }
+      throw error;
     }
   }
 
