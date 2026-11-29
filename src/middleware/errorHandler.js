@@ -17,7 +17,11 @@ export function errorHandler(err, _req, res, _next) {
     console.error(JSON.stringify({ level: 'error', name: err.name, message: err.message, service: err.service }));
   }
 
-  const message = status === 500 ? 'Something went wrong on our side. Please try again.' : err.message;
+  const message = status === 500
+    ? 'Something went wrong on our side. Please try again.'
+    : status === 502
+      ? 'A live data service is busy right now. Please try again in a minute.'
+      : err.message;
   return res.status(status).json({
     error: { code: err.code ?? 'INTERNAL_ERROR', message, ...(err.field ? { field: err.field } : {}) },
   });

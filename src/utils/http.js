@@ -15,7 +15,10 @@ export async function fetchJson(url, { service, timeoutMs, fetchImpl = fetch, in
   }
 
   if (!response.ok) {
-    throw new UpstreamError(`${service} responded with ${response.status}`, {
+    // Keep the provider's short reason (e.g. "model not found") for server logs only.
+    const body = await response.json().catch(() => null);
+    const reason = typeof body?.error?.message === 'string' ? ` (${body.error.message.slice(0, 200)})` : '';
+    throw new UpstreamError(`${service} responded with ${response.status}${reason}`, {
       service,
       status: response.status,
     });
