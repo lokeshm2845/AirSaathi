@@ -43,6 +43,23 @@ async function api(path, { method = 'GET', body } = {}) {
   return data;
 }
 
+/** Same fallback idea for place search: query Open-Meteo geocoding from the browser. */
+async function searchPlacesInBrowser(query) {
+  const params = new URLSearchParams({ name: query, count: '6', language: 'en', format: 'json' });
+  const response = await fetch(`https://geocoding-api.open-meteo.com/v1/search?${params}`, {
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  if (!response.ok) throw new Error('Place search is busy right now. Please try again in a minute.');
+  const data = await response.json();
+  return (data.results ?? []).map((place) => ({
+    name: String(place.name ?? ''),
+    region: String(place.admin1 ?? ''),
+    country: String(place.country ?? ''),
+    lat: Number(place.latitude),
+    lon: Number(place.longitude),
+  })).filter((place) => place.name && Number.isFinite(place.lat) && Number.isFinite(place.lon));
+}
+
 /**
  * Fallback: if the server's shared IP is rate-limited by Open-Meteo, fetch the
  * same public data from the visitor's browser (rounded to ~1 km) and let the
@@ -138,7 +155,13 @@ async function searchCity() {
   }
   status.textContent = 'Searching…';
   try {
-    const { places } = await api(`/api/places?q=${encodeURIComponent(query)}`);
+    let places;
+    try {
+      ({ places } = await api(`/api/places?q=${encodeURIComponent(query)}`));
+    } catch (error) {
+      if (error.code !== 'UPSTREAM_UNAVAILABLE') throw error;
+      places = await searchPlacesInBrowser(query);
+    }
     results.replaceChildren();
     if (!places.length) {
       results.hidden = true;

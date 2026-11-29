@@ -200,7 +200,7 @@ airsathi/
 ## Assumptions and limitations
 
 - **NAQI on hourly data.** CPCB defines NAQI on 24-hour averages (8-hour for O₃ and CO). I apply the same breakpoints to the latest hourly values to give a real-time number, so it can differ from the official daily bulletin. The upper limits of the "Severe" band are extrapolated so the index caps at 500.
-- **Rate-limit fallback.** Free Open-Meteo limits are per IP, and cloud hosts share IPs. If the server is rate-limited, the browser fetches the same public data directly (location rounded to ~1 km) and sends it with the request; the server strictly validates it (`validateAirReading`) before use. It only affects that user's own plan.
+- **Rate-limit fallback.** Free Open-Meteo limits are per IP, and cloud hosts share IPs. If the server is rate-limited, the browser fetches the same public air and place-search data directly (location rounded to ~1 km) and sends it with the request; the server strictly validates it (`validateAirReading`) before use. It only affects that user's own plan.
 - **Modelled data, not a station.** Open-Meteo uses the Copernicus CAMS model (~10–40 km grid). It captures city-wide smog well but not a single busy junction.
 - **CO₂ factors are indicative** (car 0.17, two-wheeler 0.06, bus/metro 0.03 kg per passenger-km). They're there to show the size and direction of a choice, not for carbon accounting. A year is counted as 48 working weeks.
 - **The "cleanest window" is daylight only** (06:00–21:00) and uses the PM2.5 forecast, which is the main pollutant in Indian winter smog.
