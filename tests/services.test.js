@@ -50,7 +50,7 @@ test('requested language is passed to the model', async () => {
   const fetchImpl = fakeFetch(geminiReply('नमस्ते'));
   const ai = createGeminiService({ apiKey: 'k', fetchImpl });
   await ai.summarize(snapshot({ language: 'hi' }));
-  assert.match(JSON.parse(fetchImpl.calls[0].init.body).contents[0].parts[0].text, /in Hindi/);
+  assert.match(JSON.parse(fetchImpl.calls[0].init.body).contents[0].parts[0].text, /in Hindi, written in its native script/);
 });
 
 test('user questions are fenced off from instructions', async () => {

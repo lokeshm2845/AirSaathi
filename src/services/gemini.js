@@ -77,6 +77,12 @@ export function fallbackAnswer({ plan }, question) {
   ].join('\n');
 }
 
+/** "Hindi" alone often gets romanised Hinglish; ask for the native script explicitly. */
+export function languageInstruction(code) {
+  const name = LANGUAGES[code] ?? 'English';
+  return name === 'English' ? 'English' : `${name}, written in its native script (not romanised)`;
+}
+
 function extractText(data) {
   const blocked = data?.promptFeedback?.blockReason;
   if (blocked) throw new UpstreamError(`Gemini blocked the request (${blocked})`, { service: 'Gemini' });
@@ -244,7 +250,7 @@ export function createGeminiService({
 
   /** Personalised explanation of today's plan. */
   async function summarize(snapshot) {
-    const language = LANGUAGES[snapshot.profile.language] ?? 'English';
+    const language = languageInstruction(snapshot.profile.language);
     if (!enabled) return { text: fallbackSummary(snapshot), source: 'rules' };
     const prompt = `CONTEXT:\n${buildContext(snapshot)}\n\nWrite a warm briefing in ${language} (under 170 words): one sentence on what today's air means for THIS household, then the 3–4 most important actions with a short reason and the expected impact for each. End with one encouraging line.`;
     // Same air + same household = same briefing, so reuse it instead of paying for another call.
@@ -258,7 +264,7 @@ export function createGeminiService({
 
   /** Grounded follow-up Q&A. */
   async function answer(snapshot, question) {
-    const language = LANGUAGES[snapshot.profile.language] ?? 'English';
+    const language = languageInstruction(snapshot.profile.language);
     if (!enabled) return { text: fallbackAnswer(snapshot, question), source: 'rules' };
     const prompt = `CONTEXT:\n${buildContext(snapshot)}\n\n<user_question>${question}</user_question>\n\nAnswer in ${language} in under 140 words, grounded in the context.`;
     try {
