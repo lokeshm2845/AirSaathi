@@ -2,7 +2,9 @@ import { Router } from 'express';
 import { computeNaqi } from '../engine/naqi.js';
 import { findCleanestWindow } from '../engine/forecast.js';
 import { buildPlan } from '../engine/recommendations.js';
-import { validateCityQuery, validateLocation, validateProfile, validateQuestion } from '../validation.js';
+import {
+  validateAirReading, validateCityQuery, validateLocation, validateProfile, validateQuestion,
+} from '../validation.js';
 
 const round = (value) => (typeof value === 'number' && Number.isFinite(value) ? Math.round(value * 10) / 10 : null);
 
@@ -11,8 +13,8 @@ const round = (value) => (typeof value === 'number' && Number.isFinite(value) ? 
  * Rebuilt on the server for every request so the client can never tamper
  * with the numbers the AI is grounded on.
  */
-async function buildSnapshot(airService, location, profile) {
-  const air = await airService.getAirQuality(location.lat, location.lon);
+async function buildSnapshot(airService, location, profile, clientAir) {
+  const air = clientAir ?? await airService.getAirQuality(location.lat, location.lon);
   const naqi = computeNaqi(air.pollutants);
   const window = findCleanestWindow(air.hourly, { fromTime: air.time });
   const plan = buildPlan({ naqi, window, profile });
@@ -36,7 +38,8 @@ export function createApiRouter({ airService, aiService }) {
   router.post('/plan', async (req, res) => {
     const location = validateLocation(req.body?.location);
     const profile = validateProfile(req.body?.profile);
-    const snapshot = await buildSnapshot(airService, location, profile);
+    const clientAir = req.body?.air === undefined ? undefined : validateAirReading(req.body.air);
+    const snapshot = await buildSnapshot(airService, location, profile, clientAir);
     const summary = await aiService.summarize(snapshot);
 
     res.json({
@@ -60,7 +63,8 @@ export function createApiRouter({ airService, aiService }) {
     const location = validateLocation(req.body?.location);
     const profile = validateProfile(req.body?.profile);
     const question = validateQuestion(req.body?.question);
-    const snapshot = await buildSnapshot(airService, location, profile);
+    const clientAir = req.body?.air === undefined ? undefined : validateAirReading(req.body.air);
+    const snapshot = await buildSnapshot(airService, location, profile, clientAir);
     const reply = await aiService.answer(snapshot, question);
     res.json({ answer: reply.text, source: reply.source });
   });

@@ -27,7 +27,8 @@ export function createApp({ airService, aiService, rateLimitPerMinute = 30 }) {
         'script-src': ["'self'"],
         'style-src': ["'self'"],
         'img-src': ["'self'", 'data:'],
-        'connect-src': ["'self'"],
+        // Open-Meteo is allowed as a browser-side fallback when the server is rate-limited.
+        'connect-src': ["'self'", 'https://air-quality-api.open-meteo.com'],
         'object-src': ["'none'"],
         'frame-ancestors': ["'none'"],
       },

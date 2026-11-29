@@ -13,7 +13,7 @@ const SPEECH_LANG = { en: 'en-IN', hi: 'hi-IN', mr: 'mr-IN', bn: 'bn-IN', ta: 't
 const DARK_TEXT_CATEGORIES = new Set(['good', 'satisfactory', 'moderate', 'poor']);
 
 const $ = (id) => document.getElementById(id);
-const state = { location: null, lastSummary: '' };
+const state = { location: null, air: null, lastSummary: '' };
 
 /** Create an element with text and attributes in one go. */
 function el(tag, { text, className, attrs = {} } = {}, children = []) {
@@ -35,8 +35,42 @@ async function api(path, { method = 'GET', body } = {}) {
     throw new Error(error.name === 'TimeoutError' ? 'The request took too long. Please try again.' : 'You seem to be offline. Check your connection.');
   });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data?.error?.message || 'Something went wrong. Please try again.');
+  if (!response.ok) {
+    const error = new Error(data?.error?.message || 'Something went wrong. Please try again.');
+    error.code = data?.error?.code;
+    throw error;
+  }
   return data;
+}
+
+/**
+ * Fallback: if the server's shared IP is rate-limited by Open-Meteo, fetch the
+ * same public data from the visitor's browser (rounded to ~1 km) and let the
+ * server validate and use it.
+ */
+async function fetchAirInBrowser({ lat, lon }) {
+  const params = new URLSearchParams({
+    latitude: (Math.round(lat * 100) / 100).toString(),
+    longitude: (Math.round(lon * 100) / 100).toString(),
+    current: 'pm2_5,pm10,nitrogen_dioxide,sulphur_dioxide,ozone,carbon_monoxide,us_aqi',
+    hourly: 'pm2_5,pm10',
+    forecast_days: '2',
+    timezone: 'auto',
+  });
+  const response = await fetch(`https://air-quality-api.open-meteo.com/v1/air-quality?${params}`, {
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  if (!response.ok) throw new Error('Live air data is busy right now. Please try again in a minute.');
+  const data = await response.json();
+  const current = data.current ?? {};
+  const hourly = data.hourly ?? { time: [] };
+  return {
+    time: current.time,
+    timezone: data.timezone,
+    usAqi: current.us_aqi ?? null,
+    pollutants: Object.fromEntries(POLLUTANTS.map(([key]) => [key, current[key] ?? null])),
+    hourly: hourly.time.map((time, i) => ({ time, pm2_5: hourly.pm2_5?.[i] ?? null, pm10: hourly.pm10?.[i] ?? null })),
+  };
 }
 
 /* ---------- Profile (kept only in this browser) ---------- */
@@ -88,6 +122,7 @@ function restoreProfile() {
 
 function setLocation(location) {
   state.location = location;
+  state.air = null;
   $('location-status').textContent = `Selected: ${location.label}`;
   if (location.label && !$('city').value) $('city').value = location.label.split(',')[0];
 }
@@ -283,7 +318,15 @@ async function submitPlan(event) {
   results.setAttribute('aria-busy', 'true');
 
   try {
-    const data = await api('/api/plan', { method: 'POST', body: { location: state.location, profile } });
+    let data;
+    try {
+      state.air = null;
+      data = await api('/api/plan', { method: 'POST', body: { location: state.location, profile } });
+    } catch (error) {
+      if (error.code !== 'UPSTREAM_UNAVAILABLE') throw error;
+      state.air = await fetchAirInBrowser(state.location);
+      data = await api('/api/plan', { method: 'POST', body: { location: state.location, profile, air: state.air } });
+    }
     renderResults(data);
     results.hidden = false;
     results.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
@@ -313,7 +356,7 @@ async function ask(question) {
   try {
     const { answer } = await api('/api/chat', {
       method: 'POST',
-      body: { location: state.location, profile: readProfile(), question: trimmed },
+      body: { location: state.location, profile: readProfile(), question: trimmed, ...(state.air ? { air: state.air } : {}) },
     });
     renderRichText(pending, answer);
   } catch (error) {

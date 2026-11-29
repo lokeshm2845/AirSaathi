@@ -54,3 +54,14 @@ test('city search allows Indian place names and blocks markup', () => {
   assert.throws(() => validateCityQuery('a'), ValidationError);
   assert.throws(() => validateCityQuery(undefined), ValidationError);
 });
+
+test('browser-supplied air readings are range-checked and size-limited', async () => {
+  const { validateAirReading } = await import('../src/validation.js');
+  const ok = validateAirReading({ time: '2026-11-30T08:00', pollutants: { pm2_5: 100 }, hourly: [] });
+  assert.equal(ok.pollutants.pm2_5, 100);
+  assert.equal(ok.pollutants.ozone, null);
+  assert.throws(() => validateAirReading({ time: '2026-11-30T08:00', pollutants: { pm2_5: -1 }, hourly: [] }), ValidationError);
+  assert.throws(() => validateAirReading({ time: '2026-11-30T08:00', pollutants: {}, hourly: new Array(73).fill({}) }), ValidationError);
+  assert.throws(() => validateAirReading({ time: '2026-11-30T08:00', pollutants: {}, hourly: [{ time: 'x' }] }), ValidationError);
+  assert.throws(() => validateAirReading('nope'), ValidationError);
+});

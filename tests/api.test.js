@@ -108,3 +108,23 @@ test('static front-end is served with an accessible document', async () => {
   assert.match(res.text, /<html lang="en">/);
   assert.match(res.text, /Skip to main content/);
 });
+
+test('POST /api/plan uses browser-supplied air data when the server is rate-limited', async () => {
+  const airService = { async getAirQuality() { throw new Error('should not be called'); } };
+  const air = {
+    time: '2026-11-30T08:00',
+    timezone: 'Asia/Kolkata',
+    usAqi: 200,
+    pollutants: { pm2_5: 150, pm10: 200 },
+    hourly: [{ time: '2026-11-30T14:00', pm2_5: 60, pm10: 90 }, { time: '2026-11-30T15:00', pm2_5: 65, pm10: 95 }],
+  };
+  const res = await request(makeApp({ airService })).post('/api/plan').send({ ...validBody, air }).expect(200);
+  assert.equal(res.body.air.naqi.dominantPollutant, 'pm2_5');
+  assert.equal(res.body.window.start, '14:00');
+});
+
+test('POST /api/plan rejects malformed browser-supplied air data', async () => {
+  const res = await request(makeApp()).post('/api/plan')
+    .send({ ...validBody, air: { time: 'yesterday', pollutants: {}, hourly: [] } }).expect(400);
+  assert.equal(res.body.error.field, 'air.time');
+});

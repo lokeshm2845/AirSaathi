@@ -103,7 +103,43 @@ export function validateQuestion(input) {
   return question;
 }
 
-const CITY_PATTERN = /^[\p{L}\p{M}\s.,'()-]{2,80}$/u;
+const LOCAL_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
+const POLLUTANT_KEYS = ['pm2_5', 'pm10', 'nitrogen_dioxide', 'sulphur_dioxide', 'ozone', 'carbon_monoxide'];
+
+const reading = (value, field) => {
+  if (value === null || value === undefined) return null;
+  return number(value, field, { min: 0, max: 100000 });
+};
+
+/**
+ * Air data the browser fetched itself from Open-Meteo (used only when the
+ * server's own request is rate-limited). It is public data and only affects
+ * the requesting user's own plan, but it is still strictly validated.
+ */
+export function validateAirReading(input) {
+  if (!isPlainObject(input)) throw new ValidationError('air must be an object', 'air');
+  if (typeof input.time !== 'string' || !LOCAL_TIME.test(input.time)) {
+    throw new ValidationError('air.time must be YYYY-MM-DDTHH:MM', 'air.time');
+  }
+  if (!isPlainObject(input.pollutants)) throw new ValidationError('air.pollutants is required', 'air.pollutants');
+  if (!Array.isArray(input.hourly) || input.hourly.length > 72) {
+    throw new ValidationError('air.hourly must be a list of at most 72 hours', 'air.hourly');
+  }
+  return {
+    time: input.time,
+    timezone: typeof input.timezone === 'string' ? cleanText(input.timezone).slice(0, 64) : null,
+    usAqi: reading(input.usAqi, 'air.usAqi'),
+    pollutants: Object.fromEntries(POLLUTANT_KEYS.map((key) => [key, reading(input.pollutants[key], `air.pollutants.${key}`)])),
+    hourly: input.hourly.map((hour) => {
+      if (!isPlainObject(hour) || typeof hour.time !== 'string' || !LOCAL_TIME.test(hour.time)) {
+        throw new ValidationError('air.hourly entries need a valid time', 'air.hourly');
+      }
+      return { time: hour.time, pm2_5: reading(hour.pm2_5, 'air.hourly.pm2_5'), pm10: reading(hour.pm10, 'air.hourly.pm10') };
+    }),
+  };
+}
+
+const CITY_PATTERN =/^[\p{L}\p{M}\s.,'()-]{2,80}$/u;
 
 export function validateCityQuery(input) {
   const query = typeof input === 'string' ? cleanText(input) : '';
